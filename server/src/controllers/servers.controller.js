@@ -1,51 +1,35 @@
-import { db, newId } from '../data/store.js';
-import { HttpError, notFoundError } from '../utils/HttpError.js';
+import * as serversRepository from '../repositories/servers.repository.js';
+import * as membersRepository from '../repositories/members.repository.js';
+import * as channelsRepository from '../repositories/channels.repository.js';
 
-export function findServerOr404(id) {
-  const server = db.servers.find((s) => s.id === id);
-  if (!server) throw notFoundError('Serwer');
-  return server;
-}
-
+// GET /api/servers - tylko serwery, do których należy zalogowany użytkownik
 export function listServers(req, res) {
-  res.json(db.servers);
+  const roles = membersRepository.rolesByUser(req.user.id);
+  res.json(serversRepository.listForUser(roles, req.validatedQuery));
 }
 
+// req.server i req.membership ustawia middleware loadServer
 export function getServer(req, res) {
-  const server = findServerOr404(req.params.id);
-  const channels = db.channels.filter((c) => c.serverId === server.id);
-  res.json({ ...server, channels });
+  const channels = channelsRepository.allByServer(req.server.id);
+  res.json({ ...req.server, role: req.membership.role, channels });
 }
 
+// Właścicielem zostaje zalogowany użytkownik (nie pole z body)
 export function createServer(req, res) {
-  const { name, ownerId } = req.body;
-  if (!db.users.some((u) => u.id === ownerId)) {
-    throw new HttpError(400, 'INVALID_OWNER', 'Właściciel nie istnieje');
-  }
-  const server = { id: newId(), name, ownerId, createdAt: new Date().toISOString() };
-  db.servers.push(server);
+  const server = serversRepository.create({ name: req.body.name, ownerId: req.user.id });
+  membersRepository.create({ serverId: server.id, userId: req.user.id, role: 'owner' });
 
   // Każdy nowy serwer dostaje domyślny kanał tekstowy
-  db.channels.push({
-    id: newId(), serverId: server.id, name: 'ogolny', type: 'text',
-    createdAt: new Date().toISOString(),
-  });
-  res.status(201).json(server);
+  channelsRepository.create({ serverId: server.id, name: 'ogolny', type: 'text' });
+  res.status(201).json({ ...server, role: 'owner' });
 }
 
 export function updateServer(req, res) {
-  const server = findServerOr404(req.params.id);
-  server.name = req.body.name;
-  res.json(server);
+  const server = serversRepository.update(req.server.id, { name: req.body.name });
+  res.json({ ...server, role: req.membership.role });
 }
 
 export function deleteServer(req, res) {
-  const server = findServerOr404(req.params.id);
-  const channelIds = db.channels.filter((c) => c.serverId === server.id).map((c) => c.id);
-
-  // Usuwamy kaskadowo: wiadomości -> kanały -> serwer
-  db.messages = db.messages.filter((m) => !channelIds.includes(m.channelId));
-  db.channels = db.channels.filter((c) => c.serverId !== server.id);
-  db.servers = db.servers.filter((s) => s.id !== server.id);
+  serversRepository.remove(req.server.id);
   res.status(204).end();
 }

@@ -1,0 +1,838 @@
+openapi: 3.0.3
+info:
+  title: DoKa API
+  version: 0.4.0
+  description: |
+    API komunikatora DoKa (serwery, kanały, wiadomości, rozmowy prywatne).
+
+    **Tymczasowe logowanie (do etapu 5):** zalogowanego użytkownika wskazuje nagłówek `X-User-Id`
+    (przycisk *Authorize*). Dane startowe: karol `11111111-1111-4111-8111-111111111111` (owner serwera
+    „Projekt PB”), dominika `22222222-2222-4222-8222-222222222222` (member), ola
+    `33333333-3333-4333-8333-333333333333` (spoza serwera).
+
+    Dane są w pamięci i wracają do stanu startowego po restarcie serwera.
+servers:
+  - url: http://localhost:3000/api
+security:
+  - userId: []
+
+tags:
+  - name: System
+  - name: Users
+  - name: Servers
+  - name: Members
+  - name: Invites
+  - name: Channels
+  - name: Messages
+  - name: Conversations
+
+paths:
+  /health:
+    get:
+      tags: [System]
+      summary: Status serwera
+      security: []
+      responses:
+        '200':
+          description: Serwer działa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  time: { type: string, format: date-time }
+
+  /users:
+    get:
+      tags: [Users]
+      summary: Lista i wyszukiwanie użytkowników
+      parameters:
+        - $ref: '#/components/parameters/Q'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [username, -username, displayName, -displayName, createdAt, -createdAt]
+            default: username
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Strona użytkowników
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/User' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Users]
+      summary: Nowy użytkownik (tymczasowa rejestracja bez hasła)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateUser' }
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /users/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Users]
+      summary: Jeden użytkownik
+      responses:
+        '200':
+          description: Użytkownik
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Users]
+      summary: Edycja własnego profilu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateUser' }
+      responses:
+        '200':
+          description: Zmieniony profil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /servers:
+    get:
+      tags: [Servers]
+      summary: Serwery zalogowanego użytkownika
+      parameters:
+        - $ref: '#/components/parameters/Q'
+        - name: sort
+          in: query
+          schema: { type: string, enum: [name, -name, createdAt, -createdAt], default: name }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Strona serwerów (z rolą użytkownika)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/ServerWithRole' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Servers]
+      summary: Nowy serwer (twórca zostaje ownerem, dostaje kanał „ogolny”)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 50, example: Grupa PS1 }
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerWithRole' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /servers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Servers]
+      summary: Serwer z kanałami (członek)
+      responses:
+        '200':
+          description: Serwer
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ServerWithRole'
+                  - type: object
+                    properties:
+                      channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Servers]
+      summary: Zmiana nazwy (admin, owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 50 }
+      responses:
+        '200':
+          description: Zmieniony serwer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerWithRole' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Servers]
+      summary: Usunięcie serwera z kanałami, wiadomościami i zaproszeniami (owner)
+      responses:
+        '204': { description: Usunięto }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /servers/{id}/members:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Members]
+      summary: Członkowie serwera (członek)
+      parameters:
+        - $ref: '#/components/parameters/Q'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [joinedAt, -joinedAt, role, -role, username, -username]
+            default: joinedAt
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Strona członków
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Member' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /servers/{id}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [Members]
+      summary: Zmiana roli członka (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [admin, member] }
+      responses:
+        '200':
+          description: Zmieniony członek
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Members]
+      summary: Wyjście z serwera (własne id) lub wyrzucenie członka (admin; admina - tylko owner)
+      responses:
+        '204': { description: Usunięto członkostwo }
+        '400':
+          description: Owner nie może opuścić serwera (OWNER_CANNOT_LEAVE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /servers/{id}/invites:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      tags: [Invites]
+      summary: Nowy kod zaproszenia (admin, owner)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expiresInHours:
+                  type: integer
+                  minimum: 1
+                  maximum: 720
+                  nullable: true
+                  default: 168
+                  description: null = bez daty ważności
+                maxUses:
+                  type: integer
+                  minimum: 1
+                  maximum: 1000
+                  nullable: true
+                  default: null
+                  description: null = bez limitu użyć
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invite' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /invites/{code}/join:
+    parameters:
+      - name: code
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8}$', example: WITAJPB1 }
+    post:
+      tags: [Invites]
+      summary: Dołączenie do serwera przez kod
+      responses:
+        '201':
+          description: Dołączono
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Member'
+                  - type: object
+                    properties:
+                      server: { $ref: '#/components/schemas/Server' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410':
+          description: Zaproszenie wygasło lub wyczerpało limit (INVITE_EXPIRED)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /servers/{serverId}/channels:
+    parameters:
+      - name: serverId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Channels]
+      summary: Kanały serwera (członek)
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string, enum: [text, voice] }
+        - $ref: '#/components/parameters/Q'
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name, -name, type, -type, createdAt, -createdAt]
+            default: name
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Strona kanałów
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Channel' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Channels]
+      summary: Nowy kanał (admin, owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, pattern: '^[a-z0-9-]+$', maxLength: 32, example: zdjecia }
+                type: { type: string, enum: [text, voice], default: text }
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /channels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Channels]
+      summary: Zmiana nazwy kanału (admin, owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, pattern: '^[a-z0-9-]+$', maxLength: 32 }
+      responses:
+        '200':
+          description: Zmieniony kanał
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Channel' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Channels]
+      summary: Usunięcie kanału z wiadomościami (admin, owner)
+      responses:
+        '204': { description: Usunięto }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /channels/{channelId}/messages:
+    parameters:
+      - name: channelId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Messages]
+      summary: Wiadomości kanału, od najstarszej (członek)
+      parameters:
+        - $ref: '#/components/parameters/Before'
+        - $ref: '#/components/parameters/MessagesLimit'
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200': { $ref: '#/components/responses/MessagePage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Messages]
+      summary: Nowa wiadomość w kanale tekstowym (członek)
+      requestBody: { $ref: '#/components/requestBodies/CreateMessage' }
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /messages/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    patch:
+      tags: [Messages]
+      summary: Edycja treści (tylko autor)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200':
+          description: Zmieniona wiadomość
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Messages]
+      summary: Usunięcie (autor; w kanale także admin i owner)
+      responses:
+        '204': { description: Usunięto }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations:
+    get:
+      tags: [Conversations]
+      summary: Rozmowy prywatne zalogowanego użytkownika
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [lastMessageAt, -lastMessageAt, createdAt, -createdAt]
+            default: -lastMessageAt
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Strona rozmów
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/Conversation' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Conversations]
+      summary: Otwarcie rozmowy z użytkownikiem (istniejąca → 200, nowa → 201)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Istniejąca rozmowa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '201':
+          description: Nowa rozmowa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /conversations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Conversations]
+      summary: Jedna rozmowa (uczestnik)
+      responses:
+        '200':
+          description: Rozmowa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Conversation' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /conversations/{id}/messages:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Conversations]
+      summary: Wiadomości rozmowy, od najstarszej (uczestnik)
+      parameters:
+        - $ref: '#/components/parameters/Before'
+        - $ref: '#/components/parameters/MessagesLimit'
+        - $ref: '#/components/parameters/Q'
+      responses:
+        '200': { $ref: '#/components/responses/MessagePage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Conversations]
+      summary: Nowa wiadomość prywatna (uczestnik)
+      requestBody: { $ref: '#/components/requestBodies/CreateMessage' }
+      responses:
+        '201':
+          description: Utworzono
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Tymczasowo (do etapu 5) id zalogowanego użytkownika; potem JWT Bearer.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Q:
+      name: q
+      in: query
+      description: Wyszukiwanie tekstowe (bez rozróżniania wielkości liter)
+      schema: { type: string, maxLength: 100 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Before:
+      name: before
+      in: query
+      description: Kursor - id wiadomości; zwraca starsze od niej (meta.nextCursor z poprzedniej strony)
+      schema: { type: string, format: uuid }
+    MessagesLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+
+  requestBodies:
+    CreateMessage:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            description: Wymagana treść lub co najmniej jeden załącznik
+            properties:
+              content: { type: string, maxLength: 2000, example: Cześć wszystkim! }
+              attachments:
+                type: array
+                maxItems: 10
+                items: { $ref: '#/components/schemas/Attachment' }
+
+  responses:
+    ValidationError:
+      description: Niepoprawne dane, parametry lub kursor (VALIDATION_ERROR, INVALID_JSON, INVALID_CURSOR...)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Niepoprawne dane
+              details: [{ field: name, message: Min. 2 znaki }]
+    Unauthenticated:
+      description: Brak lub nieznany nagłówek X-User-Id (UNAUTHENTICATED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Brak uprawnień (FORBIDDEN)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Zasób nie istnieje albo użytkownik nie ma do niego dostępu (NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Konflikt (USERNAME_TAKEN, CHANNEL_EXISTS, ALREADY_MEMBER)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    MessagePage:
+      description: Strona wiadomości (od najstarszej); starsze pobiera się z before=meta.nextCursor
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              data: { type: array, items: { $ref: '#/components/schemas/Message' } }
+              meta: { $ref: '#/components/schemas/CursorMeta' }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field: { type: string }
+                  message: { type: string }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        pages: { type: integer }
+    CursorMeta:
+      type: object
+      properties:
+        limit: { type: integer }
+        hasMore: { type: boolean }
+        nextCursor: { type: string, format: uuid, nullable: true }
+    CreateUser:
+      type: object
+      required: [username]
+      properties:
+        username: { type: string, pattern: '^[a-zA-Z0-9_]+$', minLength: 3, maxLength: 32, example: tomek }
+        displayName: { type: string, maxLength: 50, example: Tomek }
+    UpdateUser:
+      type: object
+      description: Co najmniej jedno pole
+      properties:
+        displayName: { type: string, minLength: 1, maxLength: 50 }
+        avatarUrl: { type: string, format: uri, nullable: true }
+        status: { type: string, enum: [available, away, busy] }
+    PublicUser:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: string }
+        avatarUrl: { type: string, format: uri, nullable: true }
+        status: { type: string, enum: [available, away, busy] }
+    User:
+      allOf:
+        - $ref: '#/components/schemas/PublicUser'
+        - type: object
+          properties:
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+    Server:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        ownerId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ServerWithRole:
+      allOf:
+        - $ref: '#/components/schemas/Server'
+        - type: object
+          properties:
+            role: { $ref: '#/components/schemas/Role' }
+    Role:
+      type: string
+      enum: [owner, admin, member]
+    Member:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        serverId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        role: { $ref: '#/components/schemas/Role' }
+        joinedAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/PublicUser' }
+    Invite:
+      type: object
+      properties:
+        code: { type: string, example: WITAJPB1 }
+        serverId: { type: string, format: uuid }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        maxUses: { type: integer, nullable: true }
+        uses: { type: integer }
+    Channel:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        serverId: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [text, voice] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Attachment:
+      type: object
+      required: [url, name, mimeType, size]
+      properties:
+        url: { type: string, format: uri, example: 'https://example.com/zdjecie.png' }
+        name: { type: string, maxLength: 255, example: zdjecie.png }
+        mimeType:
+          type: string
+          enum: [image/png, image/jpeg, image/gif, image/webp, application/pdf]
+        size: { type: integer, minimum: 1, maximum: 10485760, description: Rozmiar w bajtach (max 10 MB) }
+    Message:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        channelId: { type: string, format: uuid, nullable: true }
+        conversationId: { type: string, format: uuid, nullable: true }
+        authorId: { type: string, format: uuid }
+        author: { $ref: '#/components/schemas/PublicUser' }
+        content: { type: string }
+        attachments: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        editedAt: { type: string, format: date-time, nullable: true }
+    Conversation:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        participantIds: { type: array, items: { type: string, format: uuid } }
+        participants: { type: array, items: { $ref: '#/components/schemas/PublicUser' } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time, nullable: true }

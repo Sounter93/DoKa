@@ -1,27 +1,30 @@
-import { db, newId } from '../data/store.js';
+import * as usersRepository from '../repositories/users.repository.js';
 import { HttpError, notFoundError } from '../utils/HttpError.js';
+import { forbidden } from '../middleware/permissions.js';
 
+// GET /api/users?q=&sort=&page=&limit=
 export function listUsers(req, res) {
-  res.json(db.users);
+  res.json(usersRepository.list(req.validatedQuery));
 }
 
 export function getUser(req, res) {
-  const user = db.users.find((u) => u.id === req.params.id);
+  const user = usersRepository.findById(req.params.id);
   if (!user) throw notFoundError('Użytkownik');
   res.json(user);
 }
 
+// Tymczasowa "rejestracja" (bez hasła) - w etapie 5 zastąpi ją POST /api/auth/register
 export function createUser(req, res) {
   const { username, displayName } = req.body;
-  if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+  if (usersRepository.findByUsername(username)) {
     throw new HttpError(409, 'USERNAME_TAKEN', 'Ta nazwa użytkownika jest zajęta');
   }
-  const user = {
-    id: newId(),
-    username,
-    displayName: displayName ?? username,
-    createdAt: new Date().toISOString(),
-  };
-  db.users.push(user);
-  res.status(201).json(user);
+  res.status(201).json(usersRepository.create({ username, displayName }));
+}
+
+// Profil może zmienić tylko jego właściciel
+export function updateUser(req, res) {
+  if (!usersRepository.findById(req.params.id)) throw notFoundError('Użytkownik');
+  if (req.params.id !== req.user.id) throw forbidden('Możesz edytować tylko swój profil');
+  res.json(usersRepository.update(req.user.id, req.body));
 }

@@ -1,15 +1,31 @@
 import { HttpError } from '../utils/HttpError.js';
 
-// Sprawdza req.body schematem Zod; poprawne dane trafiają z powrotem do req.body
-export const validateBody = (schema) => (req, res, next) => {
-  const result = schema.safeParse(req.body ?? {});
+// Sprawdza dane schematem Zod; błąd -> 400 z listą pól
+function parse(schema, data, message) {
+  const result = schema.safeParse(data);
   if (!result.success) {
     const details = result.error.issues.map((issue) => ({
       field: issue.path.join('.'),
       message: issue.message,
     }));
-    return next(new HttpError(400, 'VALIDATION_ERROR', 'Niepoprawne dane', details));
+    throw new HttpError(400, 'VALIDATION_ERROR', message, details);
   }
-  req.body = result.data;
+  return result.data;
+}
+
+// Poprawne body (tylko pola ze schematu) trafia z powrotem do req.body
+export const validateBody = (schema) => (req, res, next) => {
+  req.body = parse(schema, req.body ?? {}, 'Niepoprawne dane');
+  next();
+};
+
+// W Express 5 req.query jest tylko do odczytu, więc wynik zapisujemy w req.validatedQuery
+export const validateQuery = (schema) => (req, res, next) => {
+  req.validatedQuery = parse(schema, req.query, 'Niepoprawne parametry zapytania');
+  next();
+};
+
+export const validateParams = (schema) => (req, res, next) => {
+  parse(schema, req.params, 'Niepoprawne parametry ścieżki');
   next();
 };

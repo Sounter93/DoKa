@@ -1,53 +1,57 @@
-import { db, newId } from '../data/store.js';
-import { HttpError, notFoundError } from '../utils/HttpError.js';
-import { findChannelOr404 } from './channels.controller.js';
+import * as messagesRepository from '../repositories/messages.repository.js';
+import * as conversationsRepository from '../repositories/conversations.repository.js';
+import { HttpError } from '../utils/HttpError.js';
+import { hasRole, forbidden } from '../middleware/permissions.js';
 
-function findMessageOr404(id) {
-  const message = db.messages.find((m) => m.id === id);
-  if (!message) throw notFoundError('Wiadomość');
-  return message;
+// Lista wiadomości kanału lub rozmowy; kursor `before` musi wskazywać wiadomość z tej listy
+function listFor(target, query, res) {
+  const page = messagesRepository.list(target, query);
+  if (!page) throw new HttpError(400, 'INVALID_CURSOR', 'Parametr before nie wskazuje wiadomości z tej listy');
+  res.json(page);
 }
 
-// GET /api/channels/:channelId/messages?limit=20&q=tekst
-export function listMessages(req, res) {
-  const channel = findChannelOr404(req.params.channelId);
-  const limit = Math.min(Number(req.query.limit) || 50, 100);
-  const q = req.query.q?.toLowerCase();
-
-  let messages = db.messages.filter((m) => m.channelId === channel.id);
-  if (q) messages = messages.filter((m) => m.content.toLowerCase().includes(q));
-
-  // Najnowsze na końcu, zwracamy ostatnie `limit` wiadomości
-  messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  res.json(messages.slice(-limit));
+// GET /api/channels/:channelId/messages?before=&limit=&q=
+export function listChannelMessages(req, res) {
+  listFor({ channelId: req.channel.id }, req.validatedQuery, res);
 }
 
-export function createMessage(req, res) {
-  const channel = findChannelOr404(req.params.channelId);
-  if (channel.type !== 'text') {
+// POST /api/channels/:channelId/messages - autorem jest zalogowany użytkownik
+export function createChannelMessage(req, res) {
+  if (req.channel.type !== 'text') {
     throw new HttpError(400, 'NOT_TEXT_CHANNEL', 'Wiadomości można pisać tylko w kanale tekstowym');
   }
-  const { authorId, content } = req.body;
-  if (!db.users.some((u) => u.id === authorId)) {
-    throw new HttpError(400, 'INVALID_AUTHOR', 'Autor nie istnieje');
-  }
-  const message = {
-    id: newId(), channelId: channel.id, authorId, content,
-    createdAt: new Date().toISOString(), editedAt: null,
-  };
-  db.messages.push(message);
+  const { content, attachments } = req.body;
+  const message = messagesRepository.create({
+    channelId: req.channel.id, authorId: req.user.id, content, attachments,
+  });
   res.status(201).json(message);
 }
 
-export function updateMessage(req, res) {
-  const message = findMessageOr404(req.params.id);
-  message.content = req.body.content;
-  message.editedAt = new Date().toISOString();
-  res.json(message);
+// GET /api/conversations/:id/messages?before=&limit=&q=
+export function listConversationMessages(req, res) {
+  listFor({ conversationId: req.conversation.id }, req.validatedQuery, res);
 }
 
+export function createConversationMessage(req, res) {
+  const { content, attachments } = req.body;
+  const message = messagesRepository.create({
+    conversationId: req.conversation.id, authorId: req.user.id, content, attachments,
+  });
+  conversationsRepository.touch(req.conversation.id, message.createdAt);
+  res.status(201).json(message);
+}
+
+// PATCH /api/messages/:id - edytuje tylko autor (req.message ustawia loadMessage)
+export function updateMessage(req, res) {
+  if (req.message.authorId !== req.user.id) throw forbidden('Możesz edytować tylko swoje wiadomości');
+  res.json(messagesRepository.updateContent(req.message.id, req.body.content));
+}
+
+// DELETE /api/messages/:id - autor, a w kanale serwera także admin/owner
 export function deleteMessage(req, res) {
-  findMessageOr404(req.params.id);
-  db.messages = db.messages.filter((m) => m.id !== req.params.id);
+  const isAuthor = req.message.authorId === req.user.id;
+  const isModerator = req.membership && hasRole(req.membership, 'admin');
+  if (!isAuthor && !isModerator) throw forbidden('Możesz usuwać tylko swoje wiadomości');
+  messagesRepository.remove(req.message.id);
   res.status(204).end();
 }

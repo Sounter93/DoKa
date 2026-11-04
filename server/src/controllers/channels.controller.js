@@ -1,40 +1,29 @@
-import { db, newId } from '../data/store.js';
-import { HttpError, notFoundError } from '../utils/HttpError.js';
-import { findServerOr404 } from './servers.controller.js';
+import * as channelsRepository from '../repositories/channels.repository.js';
+import { HttpError } from '../utils/HttpError.js';
 
-export function findChannelOr404(id) {
-  const channel = db.channels.find((c) => c.id === id);
-  if (!channel) throw notFoundError('Kanał');
-  return channel;
-}
+const channelExists = () => new HttpError(409, 'CHANNEL_EXISTS', 'Kanał o tej nazwie już istnieje');
 
+// GET /api/servers/:serverId/channels?type=&q=&sort=&page=&limit=
 export function listChannels(req, res) {
-  const server = findServerOr404(req.params.serverId);
-  let channels = db.channels.filter((c) => c.serverId === server.id);
-  if (req.query.type) channels = channels.filter((c) => c.type === req.query.type);
-  res.json(channels);
+  res.json(channelsRepository.listByServer(req.server.id, req.validatedQuery));
 }
 
 export function createChannel(req, res) {
-  const server = findServerOr404(req.params.serverId);
   const { name, type } = req.body;
-  if (db.channels.some((c) => c.serverId === server.id && c.name === name && c.type === type)) {
-    throw new HttpError(409, 'CHANNEL_EXISTS', 'Kanał o tej nazwie już istnieje');
-  }
-  const channel = { id: newId(), serverId: server.id, name, type, createdAt: new Date().toISOString() };
-  db.channels.push(channel);
-  res.status(201).json(channel);
+  if (channelsRepository.nameTaken(req.server.id, name, type)) throw channelExists();
+  res.status(201).json(channelsRepository.create({ serverId: req.server.id, name, type }));
 }
 
+// req.channel ustawia middleware loadChannel
 export function updateChannel(req, res) {
-  const channel = findChannelOr404(req.params.id);
-  if (req.body.name) channel.name = req.body.name;
-  res.json(channel);
+  const { channel } = req;
+  if (channelsRepository.nameTaken(channel.serverId, req.body.name, channel.type, channel.id)) {
+    throw channelExists();
+  }
+  res.json(channelsRepository.update(channel.id, { name: req.body.name }));
 }
 
 export function deleteChannel(req, res) {
-  const channel = findChannelOr404(req.params.id);
-  db.messages = db.messages.filter((m) => m.channelId !== channel.id);
-  db.channels = db.channels.filter((c) => c.id !== channel.id);
+  channelsRepository.remove(req.channel.id);
   res.status(204).end();
 }
