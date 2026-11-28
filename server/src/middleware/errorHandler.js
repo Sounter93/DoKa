@@ -1,6 +1,8 @@
+import multer from 'multer';
 import { HttpError } from '../utils/HttpError.js';
+import { config } from '../config.js';
 
-const isProduction = process.env.NODE_ENV === 'production';
+const { isProduction } = config;
 
 // Jedno miejsce, które zamienia każdy błąd na odpowiedź JSON
 export function errorHandler(err, req, res, next) {
@@ -15,6 +17,17 @@ export function errorHandler(err, req, res, next) {
   if (err.type === 'entity.too.large') {
     return res.status(413).json({
       error: { code: 'PAYLOAD_TOO_LARGE', message: 'Body jest za duże' },
+    });
+  }
+
+  // Błędy uploadu (multer): za duży plik -> 413, pozostałe (np. inna nazwa pola) -> 400
+  if (err instanceof multer.MulterError) {
+    const tooLarge = err.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooLarge ? 413 : 400).json({
+      error: {
+        code: tooLarge ? 'FILE_TOO_LARGE' : 'INVALID_UPLOAD',
+        message: tooLarge ? 'Plik jest za duży (max. 5 MB)' : 'Niepoprawny upload - wyślij jeden plik w polu "file"',
+      },
     });
   }
 

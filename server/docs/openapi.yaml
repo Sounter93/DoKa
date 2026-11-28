@@ -1,23 +1,25 @@
 openapi: 3.0.3
 info:
   title: DoKa API
-  version: 0.4.0
+  version: 0.5.0
   description: |
-    API komunikatora DoKa (serwery, kanały, wiadomości, rozmowy prywatne).
+    API komunikatora DoKa (serwery, kanały, wiadomości, rozmowy prywatne, załączniki).
+    Dane w bazie SQLite.
 
-    **Tymczasowe logowanie (do etapu 5):** zalogowanego użytkownika wskazuje nagłówek `X-User-Id`
-    (przycisk *Authorize*). Dane startowe: karol `11111111-1111-4111-8111-111111111111` (owner serwera
-    „Projekt PB”), dominika `22222222-2222-4222-8222-222222222222` (member), ola
-    `33333333-3333-4333-8333-333333333333` (spoza serwera).
+    **Logowanie:** `POST /auth/login` zwraca `accessToken` (ważny 15 min). Wklej go w *Authorize*
+    (bearerAuth) - Swagger wyśle nagłówek `Authorization: Bearer <token>`. Refresh token (7 dni)
+    przychodzi w ciasteczku `httpOnly` i służy tylko do `POST /auth/refresh` (rotacja) i `/auth/logout`.
 
-    Dane są w pamięci i wracają do stanu startowego po restarcie serwera.
+    Konta startowe (hasło `haslo123`): **karol** (owner serwera „Projekt PB”), **dominika** (member),
+    **ola** (spoza serwera, może dołączyć kodem `WITAJPB1`).
 servers:
   - url: http://localhost:3000/api
 security:
-  - userId: []
+  - bearerAuth: []
 
 tags:
   - name: System
+  - name: Auth
   - name: Users
   - name: Servers
   - name: Members
@@ -25,6 +27,7 @@ tags:
   - name: Channels
   - name: Messages
   - name: Conversations
+  - name: Attachments
 
 paths:
   /health:
@@ -42,6 +45,130 @@ paths:
                 properties:
                   status: { type: string, example: ok }
                   time: { type: string, format: date-time }
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Rejestracja (hasło zapisywane jako hash bcrypt)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Register' }
+      responses:
+        '201':
+          description: Utworzono konto (bez hasła w odpowiedzi)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Logowanie - access token w body, refresh token w ciasteczku httpOnly
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200':
+          description: Zalogowano
+          headers:
+            Set-Cookie:
+              description: 'refreshToken=...; HttpOnly; SameSite=Strict; Path=/api/auth; Max-Age=604800'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: Błędny login lub hasło (INVALID_CREDENTIALS) - ten sam komunikat w obu przypadkach
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Nowy access token na podstawie ciasteczka (rotacja refresh tokenu)
+      description: |
+        Stary refresh token zostaje unieważniony, a w ciasteczku przychodzi nowy.
+        Ponowne użycie unieważnionego tokenu wylogowuje użytkownika ze wszystkich sesji.
+      security:
+        - refreshCookie: []
+      responses:
+        '200':
+          description: Nowa sesja
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401':
+          description: Brak, nieważny lub unieważniony refresh token (INVALID_REFRESH_TOKEN)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Wylogowanie - unieważnia refresh token i usuwa ciasteczko
+      security:
+        - refreshCookie: []
+      responses:
+        '204': { description: Wylogowano }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Zalogowany użytkownik
+      responses:
+        '200':
+          description: Użytkownik
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /attachments:
+    post:
+      tags: [Attachments]
+      summary: Upload pliku (do 5 MB; obrazy, PDF, tekst)
+      description: |
+        Zwraca załącznik, którego `id` podaje się potem w `attachmentIds` przy wysyłaniu wiadomości.
+        Plik jest dostępny pod `url` (np. `/uploads/<uuid>.png`, serwowane przez express.static).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201':
+          description: Wgrano
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Attachment' }
+        '400':
+          description: Brak pliku lub niedozwolony typ (VALIDATION_ERROR, INVALID_FILE_TYPE, INVALID_UPLOAD)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '413':
+          description: Plik większy niż 5 MB (FILE_TOO_LARGE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /users:
     get:
@@ -69,23 +196,6 @@ paths:
                   meta: { $ref: '#/components/schemas/PageMeta' }
         '400': { $ref: '#/components/responses/ValidationError' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
-    post:
-      tags: [Users]
-      summary: Nowy użytkownik (tymczasowa rejestracja bez hasła)
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CreateUser' }
-      responses:
-        '201':
-          description: Utworzono
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/User' }
-        '400': { $ref: '#/components/responses/ValidationError' }
-        '409': { $ref: '#/components/responses/Conflict' }
 
   /users/{id}:
     parameters:
@@ -611,11 +721,16 @@ paths:
 
 components:
   securitySchemes:
-    userId:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token z POST /auth/login lub /auth/refresh (ważny 15 min)
+    refreshCookie:
       type: apiKey
-      in: header
-      name: X-User-Id
-      description: Tymczasowo (do etapu 5) id zalogowanego użytkownika; potem JWT Bearer.
+      in: cookie
+      name: refreshToken
+      description: Refresh token (httpOnly) ustawiany przez /auth/login i /auth/refresh
 
   parameters:
     Id:
@@ -653,17 +768,20 @@ components:
         application/json:
           schema:
             type: object
-            description: Wymagana treść lub co najmniej jeden załącznik
+            description: |
+              Wymagana treść lub co najmniej jeden załącznik. attachmentIds - id plików wgranych
+              wcześniej przez POST /attachments (własnych i jeszcze nieużytych; inaczej 400 INVALID_ATTACHMENT).
             properties:
               content: { type: string, maxLength: 2000, example: Cześć wszystkim! }
-              attachments:
+              attachmentIds:
                 type: array
                 maxItems: 10
-                items: { $ref: '#/components/schemas/Attachment' }
+                uniqueItems: true
+                items: { type: string, format: uuid }
 
   responses:
     ValidationError:
-      description: Niepoprawne dane, parametry lub kursor (VALIDATION_ERROR, INVALID_JSON, INVALID_CURSOR...)
+      description: Niepoprawne dane, parametry lub kursor (VALIDATION_ERROR, INVALID_JSON, INVALID_CURSOR, INVALID_ATTACHMENT...)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -673,7 +791,12 @@ components:
               message: Niepoprawne dane
               details: [{ field: name, message: Min. 2 znaki }]
     Unauthenticated:
-      description: Brak lub nieznany nagłówek X-User-Id (UNAUTHENTICATED)
+      description: Brak tokenu (UNAUTHENTICATED), nieprawidłowy (INVALID_TOKEN) lub wygasły (TOKEN_EXPIRED → POST /auth/refresh)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooManyRequests:
+      description: Za dużo prób logowania/rejestracji z jednego IP (TOO_MANY_REQUESTS)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -731,12 +854,24 @@ components:
         limit: { type: integer }
         hasMore: { type: boolean }
         nextCursor: { type: string, format: uuid, nullable: true }
-    CreateUser:
+    Register:
       type: object
-      required: [username]
+      required: [username, password]
       properties:
         username: { type: string, pattern: '^[a-zA-Z0-9_]+$', minLength: 3, maxLength: 32, example: tomek }
+        password: { type: string, format: password, minLength: 8, description: 'Min. 8 znaków, max. 72 bajty', example: tajnehaslo1 }
         displayName: { type: string, maxLength: 50, example: Tomek }
+    Login:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, example: karol }
+        password: { type: string, format: password, example: haslo123 }
+    Session:
+      type: object
+      properties:
+        accessToken: { type: string, description: 'JWT (sub, username), ważny 15 min' }
+        user: { $ref: '#/components/schemas/User' }
     UpdateUser:
       type: object
       description: Co najmniej jedno pole
@@ -806,14 +941,14 @@ components:
         updatedAt: { type: string, format: date-time }
     Attachment:
       type: object
-      required: [url, name, mimeType, size]
       properties:
-        url: { type: string, format: uri, example: 'https://example.com/zdjecie.png' }
-        name: { type: string, maxLength: 255, example: zdjecie.png }
+        id: { type: string, format: uuid }
+        url: { type: string, example: '/uploads/0b6f1c2e-8a4d-4f5e-9c1a-2d3e4f5a6b7c.png' }
+        name: { type: string, maxLength: 255, description: Oryginalna nazwa pliku, example: zdjecie.png }
         mimeType:
           type: string
-          enum: [image/png, image/jpeg, image/gif, image/webp, application/pdf]
-        size: { type: integer, minimum: 1, maximum: 10485760, description: Rozmiar w bajtach (max 10 MB) }
+          enum: [image/png, image/jpeg, image/gif, image/webp, application/pdf, text/plain]
+        size: { type: integer, maximum: 5242880, description: Rozmiar w bajtach (max 5 MB) }
     Message:
       type: object
       properties:

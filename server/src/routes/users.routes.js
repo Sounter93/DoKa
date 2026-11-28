@@ -1,18 +1,11 @@
 import { Router } from 'express';
-import { listUsers, getUser, createUser, updateUser } from '../controllers/users.controller.js';
+import { listUsers, getUser, updateUser } from '../controllers/users.controller.js';
 import { validateBody, validateQuery, validateParams } from '../middleware/validate.js';
-import { currentUser } from '../middleware/currentUser.js';
-import {
-  createUserSchema, updateUserSchema, usersQuerySchema, paramsSchema,
-} from '../validation/schemas.js';
+import { updateUserSchema, usersQuerySchema, paramsSchema } from '../validation/schemas.js';
 
+// Konta zakłada POST /api/auth/register; tu tylko odczyt i edycja profilu (zalogowani)
 const router = Router();
 
-// Publiczne: tymczasowa rejestracja (do etapu 5)
-router.post('/', validateBody(createUserSchema), createUser);
-
-// Pozostałe trasy wymagają zalogowanego użytkownika
-router.use(currentUser);
 router.get('/', validateQuery(usersQuerySchema), listUsers);
 router.get('/:id', validateParams(paramsSchema), getUser);
 router.patch('/:id', validateParams(paramsSchema), validateBody(updateUserSchema), updateUser);

@@ -1,20 +1,32 @@
 import { randomBytes } from 'node:crypto';
-import { db, now } from '../data/store.js';
+import { db } from '../db/connection.js';
+import { now } from '../utils/ids.js';
 
 // 6 losowych bajtów -> 8 znaków base64url (A-Z, a-z, 0-9, -, _)
 const newCode = () => randomBytes(6).toString('base64url');
 
+const toInvite = (row) => row && ({
+  code: row.code,
+  serverId: row.server_id,
+  createdBy: row.created_by,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  maxUses: row.max_uses,
+  uses: row.uses,
+});
+
 export function findByCode(code) {
-  const invite = db.invites.find((i) => i.code === code);
-  return invite && { ...invite };
+  return toInvite(db.prepare('SELECT * FROM invites WHERE code = ?').get(code));
 }
 
 export function create({ serverId, createdBy, expiresAt, maxUses }) {
-  const invite = { code: newCode(), serverId, createdBy, createdAt: now(), expiresAt, maxUses, uses: 0 };
-  db.invites.push(invite);
-  return { ...invite };
+  const code = newCode();
+  db.prepare(`INSERT INTO invites (code, server_id, created_by, created_at, expires_at, max_uses, uses)
+              VALUES (?, ?, ?, ?, ?, ?, 0)`)
+    .run(code, serverId, createdBy, now(), expiresAt, maxUses);
+  return findByCode(code);
 }
 
 export function incrementUses(code) {
-  db.invites.find((i) => i.code === code).uses += 1;
+  db.prepare('UPDATE invites SET uses = uses + 1 WHERE code = ?').run(code);
 }

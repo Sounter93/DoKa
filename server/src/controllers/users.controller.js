@@ -1,5 +1,5 @@
 import * as usersRepository from '../repositories/users.repository.js';
-import { HttpError, notFoundError } from '../utils/HttpError.js';
+import { notFoundError } from '../utils/HttpError.js';
 import { forbidden } from '../middleware/permissions.js';
 
 // GET /api/users?q=&sort=&page=&limit=
@@ -11,15 +11,6 @@ export function getUser(req, res) {
   const user = usersRepository.findById(req.params.id);
   if (!user) throw notFoundError('Użytkownik');
   res.json(user);
-}
-
-// Tymczasowa "rejestracja" (bez hasła) - w etapie 5 zastąpi ją POST /api/auth/register
-export function createUser(req, res) {
-  const { username, displayName } = req.body;
-  if (usersRepository.findByUsername(username)) {
-    throw new HttpError(409, 'USERNAME_TAKEN', 'Ta nazwa użytkownika jest zajęta');
-  }
-  res.status(201).json(usersRepository.create({ username, displayName }));
 }
 
 // Profil może zmienić tylko jego właściciel

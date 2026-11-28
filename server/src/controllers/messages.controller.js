@@ -1,7 +1,18 @@
 import * as messagesRepository from '../repositories/messages.repository.js';
 import * as conversationsRepository from '../repositories/conversations.repository.js';
+import * as attachmentsRepository from '../repositories/attachments.repository.js';
+import { inTransaction } from '../db/connection.js';
 import { HttpError } from '../utils/HttpError.js';
 import { hasRole, forbidden } from '../middleware/permissions.js';
+
+// Do wiadomości można dołączyć tylko własne pliki, które nie są jeszcze w innej wiadomości
+function checkAttachments(attachmentIds, userId) {
+  if (attachmentsRepository.countAssignable(attachmentIds, userId) !== attachmentIds.length) {
+    throw new HttpError(400, 'INVALID_ATTACHMENT', 'Nieznany, cudzy lub już użyty załącznik', [
+      { field: 'attachmentIds', message: 'Najpierw wgraj plik przez POST /api/attachments' },
+    ]);
+  }
+}
 
 // Lista wiadomości kanału lub rozmowy; kursor `before` musi wskazywać wiadomość z tej listy
 function listFor(target, query, res) {
@@ -20,9 +31,10 @@ export function createChannelMessage(req, res) {
   if (req.channel.type !== 'text') {
     throw new HttpError(400, 'NOT_TEXT_CHANNEL', 'Wiadomości można pisać tylko w kanale tekstowym');
   }
-  const { content, attachments } = req.body;
+  const { content, attachmentIds } = req.body;
+  checkAttachments(attachmentIds, req.user.id);
   const message = messagesRepository.create({
-    channelId: req.channel.id, authorId: req.user.id, content, attachments,
+    channelId: req.channel.id, authorId: req.user.id, content, attachmentIds,
   });
   res.status(201).json(message);
 }
@@ -33,11 +45,15 @@ export function listConversationMessages(req, res) {
 }
 
 export function createConversationMessage(req, res) {
-  const { content, attachments } = req.body;
-  const message = messagesRepository.create({
-    conversationId: req.conversation.id, authorId: req.user.id, content, attachments,
+  const { content, attachmentIds } = req.body;
+  checkAttachments(attachmentIds, req.user.id);
+  const message = inTransaction(() => {
+    const created = messagesRepository.create({
+      conversationId: req.conversation.id, authorId: req.user.id, content, attachmentIds,
+    });
+    conversationsRepository.touch(req.conversation.id, created.createdAt);
+    return created;
   });
-  conversationsRepository.touch(req.conversation.id, message.createdAt);
   res.status(201).json(message);
 }
 

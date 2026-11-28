@@ -1,6 +1,7 @@
 import * as invitesRepository from '../repositories/invites.repository.js';
 import * as membersRepository from '../repositories/members.repository.js';
 import * as serversRepository from '../repositories/servers.repository.js';
+import { inTransaction } from '../db/connection.js';
 import { HttpError, notFoundError } from '../utils/HttpError.js';
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -29,7 +30,10 @@ export function joinByInvite(req, res) {
     throw new HttpError(409, 'ALREADY_MEMBER', 'Już należysz do tego serwera');
   }
 
-  const member = membersRepository.create({ serverId: invite.serverId, userId: req.user.id, role: 'member' });
-  invitesRepository.incrementUses(invite.code);
+  // Nowy członek i licznik użyć zaproszenia w jednej transakcji
+  const member = inTransaction(() => {
+    invitesRepository.incrementUses(invite.code);
+    return membersRepository.create({ serverId: invite.serverId, userId: req.user.id, role: 'member' });
+  });
   res.status(201).json({ ...member, server: serversRepository.findById(invite.serverId) });
 }

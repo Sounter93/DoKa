@@ -1,16 +1,17 @@
 ### DoKa API - testy ręczne (VS Code: rozszerzenie "REST Client")
 ### Kliknij "Send Request" nad każdym zapytaniem.
-### Dane startowe mają stałe id, więc zapytania działają od razu po starcie serwera.
-### Kolejne zapytania zmieniają dane - po restarcie serwera wszystko wraca do stanu startowego.
-### Dokumentacja Swagger: http://localhost:3000/api/docs
+### NAJPIERW wyślij trzy logowania z sekcji "Logowanie" - tokeny trafią do zmiennych
+### {{karol}}, {{dominika}}, {{ola}} (access token ważny 15 min; po wygaśnięciu zaloguj ponownie).
+### Dane są w SQLite (db/doka.sqlite) i przetrwają restart. Stan startowy: npm run db:reset
+### Automatyczne testy scenariuszy: npm test. Dokumentacja Swagger: http://localhost:3000/api/docs
 
 @base = http://localhost:3000/api
 
-# Tymczasowe logowanie (do etapu 5): nagłówek X-User-Id
+# Stałe id danych startowych (db/seed.sql); hasło wszystkich kont: haslo123
 # karol - owner serwera, dominika - member, ola - spoza serwera
-@karol = 11111111-1111-4111-8111-111111111111
-@dominika = 22222222-2222-4222-8222-222222222222
-@ola = 33333333-3333-4333-8333-333333333333
+@karolId = 11111111-1111-4111-8111-111111111111
+@dominikaId = 22222222-2222-4222-8222-222222222222
+@olaId = 33333333-3333-4333-8333-333333333333
 
 @serverId = aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 @channelId = cccccccc-cccc-4ccc-8ccc-000000000001
@@ -19,30 +20,71 @@
 @conversationId = dddddddd-dddd-4ddd-8ddd-000000000001
 @inviteCode = WITAJPB1
 
+# Access tokeny z odpowiedzi logowania (zapytania nazwane # @name ...)
+@karol = {{loginKarol.response.body.$.accessToken}}
+@dominika = {{loginDominika.response.body.$.accessToken}}
+@ola = {{loginOla.response.body.$.accessToken}}
+
 ### Czy serwer żyje? (bez logowania)
 GET {{base}}/health
+
+# =====================================================================
+# Rejestracja i logowanie
+# =====================================================================
+
+### Rejestracja - 201 bez hasła w odpowiedzi
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{ "username": "tomek", "password": "tajnehaslo1", "displayName": "Tomek" }
+
+### Logowanie: karol
+# @name loginKarol
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "karol", "password": "haslo123" }
+
+### Logowanie: dominika
+# @name loginDominika
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "dominika", "password": "haslo123" }
+
+### Logowanie: ola
+# @name loginOla
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "ola", "password": "haslo123" }
+
+### Kim jestem?
+GET {{base}}/auth/me
+Authorization: Bearer {{dominika}}
+
+### Nowy access token z ciasteczka refreshToken (REST Client pamięta ciasteczka -
+### dotyczy ostatnio zalogowanej osoby). Stary refresh token zostaje unieważniony (rotacja).
+POST {{base}}/auth/refresh
+
+### Wylogowanie - unieważnia refresh token i usuwa ciasteczko (204)
+POST {{base}}/auth/logout
 
 # =====================================================================
 # Użytkownicy
 # =====================================================================
 
-### Nowy użytkownik (publiczne - tymczasowa rejestracja)
-POST {{base}}/users
-Content-Type: application/json
-
-{ "username": "tomek", "displayName": "Tomek" }
-
 ### Wyszukiwanie i sortowanie użytkowników
 GET {{base}}/users?q=o&sort=-username&page=1&limit=10
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### Jeden użytkownik
-GET {{base}}/users/{{dominika}}
-X-User-Id: {{karol}}
+GET {{base}}/users/{{dominikaId}}
+Authorization: Bearer {{karol}}
 
 ### Edycja własnego profilu
-PATCH {{base}}/users/{{dominika}}
-X-User-Id: {{dominika}}
+PATCH {{base}}/users/{{dominikaId}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "displayName": "Dominika R.", "status": "busy", "avatarUrl": "https://example.com/avatar.png" }
@@ -53,22 +95,22 @@ Content-Type: application/json
 
 ### Moje serwery (z rolą)
 GET {{base}}/servers?sort=name
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### Serwer z kanałami
 GET {{base}}/servers/{{serverId}}
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Nowy serwer - właścicielem zostaje zalogowany użytkownik
 POST {{base}}/servers
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "name": "Grupa PS1" }
 
 ### Zmiana nazwy serwera (admin/owner)
 PATCH {{base}}/servers/{{serverId}}
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "name": "Projekt PB" }
@@ -79,29 +121,29 @@ Content-Type: application/json
 
 ### Nowe zaproszenie (admin/owner): ważne 24 h, max 5 użyć
 POST {{base}}/servers/{{serverId}}/invites
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "expiresInHours": 24, "maxUses": 5 }
 
 ### Ola dołącza przez kod ze startu
 POST {{base}}/invites/{{inviteCode}}/join
-X-User-Id: {{ola}}
+Authorization: Bearer {{ola}}
 
 ### Członkowie serwera (sortowanie po roli, wyszukiwanie)
 GET {{base}}/servers/{{serverId}}/members?sort=-role
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Owner nadaje Oli rolę admin
-PATCH {{base}}/servers/{{serverId}}/members/{{ola}}
-X-User-Id: {{karol}}
+PATCH {{base}}/servers/{{serverId}}/members/{{olaId}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "role": "admin" }
 
 ### Ola wychodzi z serwera (sama siebie)
-DELETE {{base}}/servers/{{serverId}}/members/{{ola}}
-X-User-Id: {{ola}}
+DELETE {{base}}/servers/{{serverId}}/members/{{olaId}}
+Authorization: Bearer {{ola}}
 
 # =====================================================================
 # Kanały
@@ -109,56 +151,67 @@ X-User-Id: {{ola}}
 
 ### Kanały serwera (filtr typu, sortowanie, paginacja)
 GET {{base}}/servers/{{serverId}}/channels?type=text&sort=name&limit=50
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Nowy kanał (admin/owner)
 POST {{base}}/servers/{{serverId}}/channels
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "name": "zdjecia", "type": "text" }
 
 ### Zmiana nazwy kanału (admin/owner)
 PATCH {{base}}/channels/{{voiceChannelId}}
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "name": "pogaduchy" }
 
 # =====================================================================
-# Wiadomości w kanałach
+# Wiadomości w kanałach i załączniki
 # =====================================================================
 
 ### Ostatnie wiadomości (najnowsze na końcu); starsze: ?before=<meta.nextCursor>
 GET {{base}}/channels/{{channelId}}/messages?limit=20
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Wyszukiwanie w kanale
 GET {{base}}/channels/{{channelId}}/messages?q=witajcie
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Wyślij wiadomość - autorem jest zalogowany użytkownik
 POST {{base}}/channels/{{channelId}}/messages
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "content": "Cześć wszystkim!" }
 
-### Wiadomość z załącznikiem (na razie tylko metadane, upload w etapie 5)
+### Krok 1: upload pliku (multipart/form-data, pole "file", max 5 MB)
+# @name upload
+POST {{base}}/attachments
+Authorization: Bearer {{karol}}
+Content-Type: multipart/form-data; boundary=----DoKaBoundary
+
+------DoKaBoundary
+Content-Disposition: form-data; name="file"; filename="notatka.txt"
+Content-Type: text/plain
+
+Notatka ze spotkania: etap 5 - baza danych i logowanie.
+------DoKaBoundary--
+
+### Krok 2: wiadomość z załącznikiem (id z kroku 1)
 POST {{base}}/channels/{{channelId}}/messages
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
-{
-  "content": "Zrzut ekranu makiety",
-  "attachments": [
-    { "url": "https://example.com/makieta.png", "name": "makieta.png", "mimeType": "image/png", "size": 204800 }
-  ]
-}
+{ "content": "Notatka w załączniku", "attachmentIds": ["{{upload.response.body.$.id}}"] }
+
+### Pobranie wgranego pliku (adres z pola url)
+GET http://localhost:3000{{upload.response.body.$.url}}
 
 ### Edytuj wiadomość (tylko autor - wiadomość startowa należy do Dominiki)
 PATCH {{base}}/messages/{{messageId}}
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "content": "Witajcie w DoKa! (edytowane)" }
@@ -169,26 +222,26 @@ Content-Type: application/json
 
 ### Moje rozmowy (ostatnio aktywne na górze)
 GET {{base}}/conversations
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### Otwórz rozmowę z użytkownikiem (istniejąca -> 200, nowa -> 201)
 POST {{base}}/conversations
-X-User-Id: {{ola}}
+Authorization: Bearer {{ola}}
 Content-Type: application/json
 
-{ "userId": "{{karol}}" }
+{ "userId": "{{karolId}}" }
 
 ### Jedna rozmowa
 GET {{base}}/conversations/{{conversationId}}
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Wiadomości rozmowy
 GET {{base}}/conversations/{{conversationId}}/messages
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### Wyślij wiadomość prywatną
 POST {{base}}/conversations/{{conversationId}}/messages
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "content": "Tak, zaczynamy!" }
@@ -197,141 +250,177 @@ Content-Type: application/json
 # Przypadki błędów
 # =====================================================================
 
-### 401 - brak nagłówka X-User-Id
+### 401 - brak tokenu
 GET {{base}}/servers
 
-### 401 - nieznany użytkownik
+### 401 - podrobiony token
 GET {{base}}/servers
-X-User-Id: 99999999-9999-4999-8999-999999999999
+Authorization: Bearer to.nie.jest-token
+
+### 401 - błędne hasło (ten sam komunikat co przy nieznanym loginie)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "karol", "password": "zlehaslo" }
+
+### 401 - nieznany login (ten sam komunikat co przy błędnym haśle)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "nieistnieje", "password": "haslo123" }
+
+### 400 - za krótkie hasło przy rejestracji
+POST {{base}}/auth/register
+Content-Type: application/json
+
+{ "username": "krotkie", "password": "abc" }
 
 ### 400 - walidacja body
 POST {{base}}/servers
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "name": "x" }
 
 ### 400 - zły JSON
 POST {{base}}/servers
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { zly json
 
 ### 400 - ujemny limit (walidacja query)
 GET {{base}}/channels/{{channelId}}/messages?limit=-5
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### 400 - sortowanie po polu spoza allowlisty
-GET {{base}}/users?sort=password
-X-User-Id: {{karol}}
+GET {{base}}/users?sort=password_hash
+Authorization: Bearer {{karol}}
 
 ### 400 - niepoprawny filtr typu kanału
 GET {{base}}/servers/{{serverId}}/channels?type=video
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### 400 - niepoprawne id w ścieżce
 GET {{base}}/servers/nie-istnieje
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### 400 - pusta wiadomość bez załącznika
 POST {{base}}/channels/{{channelId}}/messages
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "content": "   " }
 
-### 400 - niedozwolony typ załącznika
+### 400 - nieznany (albo cudzy, albo już użyty) załącznik
 POST {{base}}/channels/{{channelId}}/messages
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
-{ "attachments": [{ "url": "https://example.com/x.exe", "name": "x.exe", "mimeType": "application/x-msdownload", "size": 100 }] }
+{ "attachmentIds": ["99999999-9999-4999-8999-999999999999"] }
+
+### 400 - niedozwolony typ pliku
+POST {{base}}/attachments
+Authorization: Bearer {{karol}}
+Content-Type: multipart/form-data; boundary=----DoKaBoundary
+
+------DoKaBoundary
+Content-Disposition: form-data; name="file"; filename="program.exe"
+Content-Type: application/x-msdownload
+
+MZ
+------DoKaBoundary--
 
 ### 400 - wiadomość w kanale głosowym
 POST {{base}}/channels/{{voiceChannelId}}/messages
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "content": "hej" }
 
 ### 400 - owner nie może opuścić serwera
-DELETE {{base}}/servers/{{serverId}}/members/{{karol}}
-X-User-Id: {{karol}}
+DELETE {{base}}/servers/{{serverId}}/members/{{karolId}}
+Authorization: Bearer {{karol}}
 
 ### 400 - rozmowa z samym sobą
 POST {{base}}/conversations
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
-{ "userId": "{{karol}}" }
+{ "userId": "{{karolId}}" }
 
 ### 403 - member zmienia nazwę serwera
 PATCH {{base}}/servers/{{serverId}}
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "name": "Przejęty" }
 
 ### 403 - edycja cudzego profilu
-PATCH {{base}}/users/{{karol}}
-X-User-Id: {{dominika}}
+PATCH {{base}}/users/{{karolId}}
+Authorization: Bearer {{dominika}}
 Content-Type: application/json
 
 { "displayName": "Ktoś" }
 
 ### 403 - edycja cudzej wiadomości
 PATCH {{base}}/messages/{{messageId}}
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "content": "nie moje" }
 
 ### 403 - member usuwa serwer (tylko owner)
 DELETE {{base}}/servers/{{serverId}}
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### 404 - osoba spoza serwera nie widzi go (zamiast 403)
 GET {{base}}/servers/{{serverId}}
-X-User-Id: {{ola}}
+Authorization: Bearer {{ola}}
 
 ### 404 - cudza rozmowa prywatna
 GET {{base}}/conversations/{{conversationId}}
-X-User-Id: {{ola}}
+Authorization: Bearer {{ola}}
 
 ### 404 - nieznany kod zaproszenia
 POST {{base}}/invites/AAAAAAAA/join
-X-User-Id: {{ola}}
+Authorization: Bearer {{ola}}
 
 ### 404 - nie ma takiej trasy
 GET {{base}}/cos-tam
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
-### 409 - zajęta nazwa użytkownika
-POST {{base}}/users
+### 409 - zajęta nazwa użytkownika (bez względu na wielkość liter)
+POST {{base}}/auth/register
 Content-Type: application/json
 
-{ "username": "karol" }
+{ "username": "Karol", "password": "tajnehaslo1" }
 
 ### 409 - już należysz do serwera
 POST {{base}}/invites/{{inviteCode}}/join
-X-User-Id: {{dominika}}
+Authorization: Bearer {{dominika}}
 
 ### 409 - kanał o tej nazwie już istnieje
 POST {{base}}/servers/{{serverId}}/channels
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 Content-Type: application/json
 
 { "name": "ogolny", "type": "text" }
 
+### 429 - za dużo prób logowania (wyślij kilkanaście razy w ciągu 15 min)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "username": "karol", "password": "zgaduje" }
+
 # =====================================================================
-# Usuwanie (na końcu, bo zmienia dane startowe)
+# Usuwanie (na końcu, bo zmienia dane startowe; przywrócenie: npm run db:reset)
 # =====================================================================
 
 ### Usuń wiadomość (autor albo admin/owner serwera - tu owner usuwa cudzą)
 DELETE {{base}}/messages/{{messageId}}
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}
 
 ### Usunięcie serwera (owner) - kaskadowo kanały, wiadomości, zaproszenia, członkowie
 DELETE {{base}}/servers/{{serverId}}
-X-User-Id: {{karol}}
+Authorization: Bearer {{karol}}

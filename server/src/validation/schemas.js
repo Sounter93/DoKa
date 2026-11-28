@@ -44,13 +44,24 @@ export const messagesQuerySchema = z.object({
   before: id.optional(), limit: limit(50), q,
 });
 
-// --- Użytkownicy ---
+// --- Rejestracja i logowanie ---
 
-export const createUserSchema = z.object({
+export const registerSchema = z.object({
   username: z.string({ error: 'username jest wymagany' }).trim().min(3, 'Min. 3 znaki').max(32, 'Max. 32 znaki')
     .regex(/^[a-zA-Z0-9_]+$/, 'Tylko litery, cyfry i _'),
+  // bcrypt bierze pod uwagę tylko 72 bajty hasła - dłuższe odrzucamy, zamiast po cichu obcinać
+  password: z.string({ error: 'password jest wymagane' }).min(8, 'Min. 8 znaków')
+    .refine((p) => Buffer.byteLength(p) <= 72, 'Max. 72 bajty'),
   displayName: z.string().trim().min(1).max(50).optional(),
 });
+
+// Przy logowaniu tylko obecność pól (400) - reguły formatu zdradzałyby, czy konto może istnieć
+export const loginSchema = z.object({
+  username: z.string({ error: 'username jest wymagany' }).trim().min(1, 'username jest wymagany'),
+  password: z.string({ error: 'password jest wymagane' }).min(1, 'password jest wymagane'),
+});
+
+// --- Użytkownicy ---
 
 // status = dostępność wybrana przez użytkownika; online/offline dojdzie z WebSocketem (etap 7)
 export const updateUserSchema = z.object({
@@ -94,21 +105,14 @@ export const updateChannelSchema = z.object({
 
 // --- Wiadomości ---
 
-export const ATTACHMENT_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf'];
-export const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024;
-
-// Na razie tylko metadane pliku; upload (multer) w etapie 5
-const attachmentSchema = z.object({
-  url: z.url({ protocol: /^https?$/, error: 'Podaj adres http(s)' }).max(500),
-  name: z.string().trim().min(1).max(255),
-  mimeType: z.enum(ATTACHMENT_MIME_TYPES, { error: 'Niedozwolony typ pliku' }),
-  size: z.number().int().positive().max(MAX_ATTACHMENT_SIZE, 'Max. 10 MB'),
-});
-
+// Załączniki: najpierw POST /api/attachments (plik), potem tu tylko ich id.
+// Dzięki temu klient nie poda dowolnego URL-a ani fałszywego rozmiaru/typu pliku.
 export const createMessageSchema = z.object({
   content: z.string().trim().max(2000).default(''),
-  attachments: z.array(attachmentSchema).max(10, 'Max. 10 załączników').default([]),
-}).refine((d) => d.content.length > 0 || d.attachments.length > 0, {
+  attachmentIds: z.array(id).max(10, 'Max. 10 załączników')
+    .refine((ids) => new Set(ids).size === ids.length, 'Załączniki nie mogą się powtarzać')
+    .default([]),
+}).refine((d) => d.content.length > 0 || d.attachmentIds.length > 0, {
   error: 'Wiadomość musi mieć treść lub załącznik', path: ['content'],
 });
 
